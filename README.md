@@ -18,7 +18,7 @@ Install the packages in `requirements.txt`, install the Playwright Chromium brow
 
 Copy `resume.example.txt` to `resume.txt`, `applicant.example.json` to `applicant.json`, and `career_pages.example.txt` to `career_pages.txt`, then fill in your local copies. Keep those filled-in files private. `.env.example` documents optional environment variable names; it contains no credentials and is not loaded automatically. Set Gmail variables only if you want email-alert import. Adzuna stays disabled unless both Adzuna variables are set. Email alert failures are logged and skipped.
 
-The default application workflow is a dry run and queues submissions for manual review. Keep it that way unless you have reviewed the workflow and want it to submit on your behalf.
+Applications are submitted only after you select jobs and press **Approve … and apply** in the dashboard. The helper can submit supported Greenhouse and Lever forms after filling the applicant profile. It stops for CAPTCHA, missing required fields, or an unavailable submit button. Other destinations, including LinkedIn and Naukri, open for you to apply manually; this tool does not sign in to or sync those accounts. Review your profile and each selected job before approving.
 
 ## Local files
 

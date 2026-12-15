@@ -6,9 +6,16 @@ from db import connect, set_status
 from tailor import make_resume
 from tracker import export_tracker
 
-DRY_RUN = True            # True = fill the form but never click Submit. Set False when you trust it.
+# Jobs only reach this worker after the user selects them in the dashboard's
+# "Approve ... and apply" action. For those explicitly approved jobs, submit on
+# supported ATS forms. Keep the manual checks below as hard stops.
+DRY_RUN = False
 PROFILE = json.load(open("applicant.json", encoding="utf-8"))
 AUTO_SITES = ("greenhouse.io", "lever.co")
+
+def is_supported_auto_site(host):
+    host = host.lower().split(":", 1)[0].rstrip(".")
+    return any(host == domain or host.endswith("." + domain) for domain in AUTO_SITES)
 
 FIELD_MAP = [   # (words in the field's label, key in applicant.json); first match wins
     (("first name",), "first_name"), (("last name", "surname"), "last_name"),
@@ -67,7 +74,7 @@ def apply(job, browser):
     url, title = job["url"], job["title"]
     resume_path, notes = make_resume(title, job["jd"] or title, f'{job["company"] or ""}_{title}')
     host = urlparse(url).netloc
-    if not any(h in host for h in AUTO_SITES):
+    if not is_supported_auto_site(host):
         webbrowser.open(url)
         set_status(url, "manual_link", resume_path=resume_path,
                    apply_result="Resume ready; apply on the site yourself")
@@ -93,6 +100,11 @@ def apply(job, browser):
         page.wait_for_event("close", timeout=0)          # window stays open until you close it
         return
     btn = page.query_selector("button[type=submit], input[type=submit]")
+    if not btn or not btn.is_enabled():
+        set_status(url, "needs_manual", resume_path=resume_path,
+                   apply_result="Submit button unavailable: please review and submit yourself")
+        page.wait_for_event("close", timeout=0)
+        return
     btn.click()
     page.wait_for_timeout(5000)
     body = page.inner_text("body").lower()

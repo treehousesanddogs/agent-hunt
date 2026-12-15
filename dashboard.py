@@ -35,7 +35,7 @@ with tab1:
             subprocess.Popen([sys.executable, "apply_agent.py"],
                              stdout=open("apply.log", "a"), stderr=subprocess.STDOUT,
                              creationflags=0x08000000 if os.name == "nt" else 0)
-            st.success("Started. A browser window opens for each job. Leave it alone unless it needs you.")
+            st.success("Started. Approved Greenhouse and Lever applications may be submitted automatically. Other sites and any form with missing required details or a CAPTCHA will stop for your review.")
         if c2.button("Dismiss selected", disabled=not picked):
             for u in picked:
                 set_status(u, "dismissed")
