@@ -1,0 +1,31 @@
+# Agent Hunt
+
+A local job-search assistant. It gathers jobs from email alerts, publisher-provided feeds, and optional company career pages; filters and scores them against `resume.txt`; stores them in SQLite; and puts suitable matches in the Streamlit approval dashboard. Applying remains a separate human-reviewed step.
+
+The matching filters use the configured candidate profile: 2–3 years of experience and a bachelor's degree. Explicit experience bands whose minimum is above three years or maximum below two years are skipped, as are explicit mandatory postgraduate-degree requirements. Preferred qualifications do not trigger those hard exclusions. Listings without a clear experience statement remain eligible for conservative resume-based scoring.
+
+## Discovery
+
+`run_hourly.py` is the scheduled entry point. It polls public feeds in `job_sources.py` (Jobicy, Remotive, and Arbeitnow) no more often than every six hours, reads LinkedIn and Naukri alert emails when Gmail IMAP credentials are available, then checks optional URLs in `career_pages.txt`. Adzuna India is also supported when `ADZUNA_APP_ID` and `ADZUNA_APP_KEY` are configured. New employer names seen in feed results are recorded in `discovered_companies`; feed and company-page run history is recorded in `sources`. The dashboard's **Discovery coverage** tab displays both registries.
+
+Public feed results retain their publisher's URL and source attribution. Feed access uses the providers' documented APIs and conservative polling intervals. A source error is recorded and does not stop other sources.
+
+The career-page list remains an optional extension for company-specific searches. It is not required for feed discovery. `agent.py` is an older interactive prototype; the scheduled workflow is `run_hourly.py`.
+
+## Run
+
+Install the packages in `requirements.txt`, install the Playwright Chromium browser if using JavaScript career pages or the application helper, make sure Ollama is running with `qwen3:8b`, then run `python run_hourly.py`. Start the review dashboard with `streamlit run dashboard.py`.
+
+Copy `resume.example.txt` to `resume.txt`, `applicant.example.json` to `applicant.json`, and `career_pages.example.txt` to `career_pages.txt`, then fill in your local copies. Keep those filled-in files private. `.env.example` documents optional environment variable names; it contains no credentials and is not loaded automatically. Set Gmail variables only if you want email-alert import. Adzuna stays disabled unless both Adzuna variables are set. Email alert failures are logged and skipped.
+
+The default application workflow is a dry run and queues submissions for manual review. Keep it that way unless you have reviewed the workflow and want it to submit on your behalf.
+
+## Local files
+
+- `jobs.db`: job records, source health, and discovered employers.
+- `resume.txt`, `master_resume.json`, `applicant.json`: user profile data; keep private.
+- `tracker.xlsx`: generated spreadsheet export.
+- `logs/`: runtime logs.
+- `diagnostics/`: saved browser diagnostics.
+
+Generated logs, diagnostics, database files, spreadsheets, and profile files are excluded from version control by `.gitignore`.

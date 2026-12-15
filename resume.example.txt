@@ -1,0 +1,18 @@
+YOUR NAME | email@example.com | phone | LinkedIn URL | GitHub URL
+
+SUMMARY
+Write a short professional summary here.
+
+EXPERIENCE
+Job Title — Company | Month Year–Month Year
+- Describe an accomplishment and its measurable result.
+
+EDUCATION
+Degree — Institution | Graduation Year
+
+SKILLS
+List relevant skills here.
+
+PROJECTS
+Project Name
+- Describe what you built and the result.

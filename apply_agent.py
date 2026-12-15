@@ -1,0 +1,124 @@
+import json, re, sqlite3, webbrowser
+from datetime import datetime
+from urllib.parse import urlparse
+from playwright.sync_api import sync_playwright
+from db import connect, set_status
+from tailor import make_resume
+from tracker import export_tracker
+
+DRY_RUN = True            # True = fill the form but never click Submit. Set False when you trust it.
+PROFILE = json.load(open("applicant.json", encoding="utf-8"))
+AUTO_SITES = ("greenhouse.io", "lever.co")
+
+FIELD_MAP = [   # (words in the field's label, key in applicant.json); first match wins
+    (("first name",), "first_name"), (("last name", "surname"), "last_name"),
+    (("full name", "your name"), "full_name"), (("email",), "email"),
+    (("phone", "mobile"), "phone"), (("linkedin",), "linkedin"), (("github",), "github"),
+    (("current company", "current employer"), "current_company"),
+    (("current title", "current designation"), "current_title"),
+    (("notice",), "notice_period"),
+    (("current ctc", "current salary", "current compensation"), "current_ctc"),
+    (("expected ctc", "expected salary", "expected compensation"), "expected_ctc"),
+    (("years of experience", "total experience"), "years_experience"),
+    (("city", "location"), "city"),
+]
+
+LABEL_JS = """el => {
+  const byFor = el.id ? document.querySelector(`label[for="${el.id}"]`) : null;
+  const wrap = el.closest('label');
+  const grp = el.closest('div');
+  const gl = grp ? grp.querySelector('label') : null;
+  return (el.getAttribute('aria-label') || (byFor && byFor.innerText) ||
+          (wrap && wrap.innerText) || el.placeholder || (gl && gl.innerText) || '').trim();
+}"""
+
+def match_field(label):
+    l = label.lower()
+    for words, key in FIELD_MAP:
+        if any(w in l for w in words):
+            return key
+
+def fill_form(page, resume_path):
+    unfilled, filled = [], 0
+    files = page.query_selector_all("input[type=file]")
+    if files:
+        files[0].set_input_files(resume_path)
+    sel = ("input:not([type=file]):not([type=hidden]):not([type=checkbox]):not([type=radio])"
+           ":not([type=submit]), textarea, select")
+    for el in page.query_selector_all(sel):
+        if not el.is_visible():
+            continue
+        label = el.evaluate(LABEL_JS)
+        required = el.evaluate("e => e.required || e.getAttribute('aria-required') === 'true'") or "*" in label
+        key = match_field(label)
+        value = PROFILE.get(key, "") if key else ""
+        is_select = el.evaluate("e => e.tagName.toLowerCase()") == "select"
+        if not value or is_select:
+            if required:
+                unfilled.append(label.replace("*", "").strip() or "unlabelled field")
+            continue
+        el.fill(value)
+        filled += 1
+    for el in page.query_selector_all("input[type=checkbox][required], input[type=radio][required]"):
+        unfilled.append(el.evaluate(LABEL_JS) or "required checkbox or option")
+    return filled, unfilled
+
+def apply(job, browser):
+    url, title = job["url"], job["title"]
+    resume_path, notes = make_resume(title, job["jd"] or title, f'{job["company"] or ""}_{title}')
+    host = urlparse(url).netloc
+    if not any(h in host for h in AUTO_SITES):
+        webbrowser.open(url)
+        set_status(url, "manual_link", resume_path=resume_path,
+                   apply_result="Resume ready; apply on the site yourself")
+        return
+    target = url
+    if "lever.co" in host and not url.rstrip("/").endswith("/apply"):
+        target = url.rstrip("/") + "/apply"
+    page = browser.new_page()
+    page.goto(target, wait_until="networkidle", timeout=60000)
+    filled, unfilled = fill_form(page, resume_path)
+    captcha = page.query_selector("iframe[src*='recaptcha'], iframe[src*='hcaptcha'], .g-recaptcha, .h-captcha")
+    problem = None
+    if filled < 3:
+        problem = "Could not find the form fields"
+    elif unfilled:
+        problem = "Needs you: " + "; ".join(unfilled[:6])
+    elif captcha:
+        problem = "Captcha present: please submit yourself"
+    elif DRY_RUN:
+        problem = "Dry run: form filled, not submitted"
+    if problem:
+        set_status(url, "needs_manual", resume_path=resume_path, apply_result=problem)
+        page.wait_for_event("close", timeout=0)          # window stays open until you close it
+        return
+    btn = page.query_selector("button[type=submit], input[type=submit]")
+    btn.click()
+    page.wait_for_timeout(5000)
+    body = page.inner_text("body").lower()
+    if re.search(r"thank you|application (has been )?(received|submitted)|we.ve received", body):
+        set_status(url, "applied", resume_path=resume_path,
+                   apply_result="Submitted " + datetime.now().strftime("%Y-%m-%d %H:%M"))
+        page.close()
+    else:
+        set_status(url, "needs_manual", resume_path=resume_path,
+                   apply_result="Clicked submit but saw no confirmation: check the page")
+        page.wait_for_event("close", timeout=0)
+
+def main():
+    db = connect()
+    db.row_factory = sqlite3.Row
+    jobs = [dict(r) for r in db.execute("SELECT * FROM jobs WHERE status='approved'")]
+    db.close()
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=False)
+        for job in jobs:
+            try:
+                apply(job, browser)
+            except Exception as e:
+                set_status(job["url"], "failed", apply_result=str(e)[:200])
+        browser.close()
+    export_tracker()
+
+if __name__ == "__main__":
+    main()
