@@ -147,7 +147,17 @@ def apply_external(context, destination_url, job, profile, resume_path, before_s
         return "external_posting", "External posting needs review."
     from ats_apply import apply_ats
     external_job = dict(job, url=destination_url, source="careers", company=destination.hostname)
-    status, result = apply_ats(context, external_job, profile, resume_path, before_submit)
+    submitting = False
+    def record_submission():
+        nonlocal submitting
+        before_submit()
+        submitting = True
+    try:
+        status, result = apply_ats(context, external_job, profile, resume_path, record_submission)
+    except Exception as exc:
+        if submitting:
+            return "needs_manual", "Submission outcome unknown. Check the employer site before retrying."
+        return "external_posting", "External posting needs review (" + type(exc).__name__ + "). " + destination_url
     if status == "manual_link" or (status == "needs_manual" and
             "submission attempted" not in result.lower()):
         return "external_posting", "External posting: " + result + " " + destination_url
