@@ -95,3 +95,21 @@ def set_status(url, status, **fields):
     db.execute(f"UPDATE jobs SET {cols} WHERE url=?", (status, *fields.values(), url))
     db.commit()
     db.close()
+
+def application_outcome(status, result=""):
+    detail = (result or "").lower()
+    if status == "applied":
+        return "Submitted"
+    if status == "submitting":
+        return "Unconfirmed"
+    if status == "needs_manual" and any(s in detail for s in (
+            "submission attempted", "submission outcome unknown", "clicked submit",
+            "check naukri for submission", "no confirmation")):
+        return "Unconfirmed"
+    if status == "approved":
+        return "Queued"
+    if status == "processing":
+        return "In progress"
+    if status == "failed":
+        return "Failed / review"
+    return "Not submitted"

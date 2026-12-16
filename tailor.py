@@ -3,6 +3,7 @@ from docx import Document
 from docx.shared import Pt, Inches
 
 MODEL = "qwen3:8b"
+_MODEL_AVAILABLE = True
 MASTER = json.load(open("master_resume.json", encoding="utf-8"))
 MASTER_TEXT = json.dumps(MASTER, ensure_ascii=False)
 MASTER_NUMS = set(re.findall(r"\d+(?:\.\d+)?", MASTER_TEXT))
@@ -19,7 +20,7 @@ def _nums(s):  return set(re.findall(r"\d+(?:\.\d+)?", s))
 def _caps(s):  return set(re.findall(r"\b[A-Z][A-Za-z0-9+#]{2,}\b", s))
 
 def _ask(title, jd):
-    r = ollama.chat(model=MODEL, format=SCHEMA,
+    r = ollama.Client(timeout=45).chat(model=MODEL, format=SCHEMA,
         options={"temperature": 0, "num_ctx": 12000},
         messages=[
             {"role": "system", "content":
@@ -33,11 +34,15 @@ def _ask(title, jd):
     return json.loads(r["message"]["content"])
 
 def build(title, jd):
+    global _MODEL_AVAILABLE
     out = json.loads(MASTER_TEXT)                       # deep copy of the master
     notes = []
+    if not _MODEL_AVAILABLE:
+        return out, ["model unavailable; used master resume"]
     try:
         t = _ask(title, jd)
     except Exception as e:
+        _MODEL_AVAILABLE = False
         return out, [f"model failed ({e}); used master resume"]
     if _nums(t["summary"]) <= MASTER_NUMS and _caps(t["summary"]) <= MASTER_WORDS \
             and len(t["summary"]) < 400:

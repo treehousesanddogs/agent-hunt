@@ -2,7 +2,7 @@ import subprocess, sys
 import pandas as pd
 import streamlit as st
 import os
-from db import connect, set_status, auto_apply_enabled, set_auto_apply
+from db import connect, set_status, auto_apply_enabled, set_auto_apply, application_outcome
 from board_apply import supports_application
 from tracker import export_tracker
 
@@ -68,8 +68,18 @@ with tab1:
 with tab2:
     done = pd.read_sql("""SELECT title, company, source, status, apply_result, resume_path, url FROM jobs
         WHERE status IN ('applied','approved','processing','submitting','needs_manual','manual_link','failed')
+           OR (status='skipped' AND coalesce(apply_result,'') <> '')
         ORDER BY found_at DESC""", db)
-    st.dataframe(done, hide_index=True)
+    done["outcome"] = [application_outcome(s, r) for s, r in
+                       zip(done["status"], done["apply_result"].fillna(""))]
+    outcomes = ["Submitted", "Not submitted", "Unconfirmed", "Queued", "In progress", "Failed / review"]
+    selected_outcomes = st.multiselect("Filter by outcome", outcomes, default=outcomes)
+    st.dataframe(done[done["outcome"].isin(selected_outcomes)], hide_index=True,
+                 column_order=["title", "company", "outcome", "apply_result", "url", "status", "resume_path"],
+                 column_config={"url": st.column_config.LinkColumn("Listing", display_text="Open listing"),
+                                "outcome": st.column_config.TextColumn("Outcome"),
+                                "apply_result": st.column_config.TextColumn("Result", width="large")})
+    st.caption("Submitted means confirmation was recorded. Unconfirmed entries need a check on the employer site before retrying.")
     todo = done[done["status"].isin(["approved", "needs_manual", "manual_link"])]
     supported = done.apply(lambda r: supports_application(
         r["url"], r["source"] or "", r["company"] or ""), axis=1) if not done.empty else pd.Series([], dtype=bool)

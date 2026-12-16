@@ -6,7 +6,7 @@ import sqlite3
 from playwright.sync_api import sync_playwright
 
 from ats_apply import apply_ats
-from board_apply import apply_board, board_for, profile_dir, supports_application
+from board_apply import apply_board, board_for, closed_listing, profile_dir, supports_application
 from config import degree_ok, experience_mismatch_reason
 from db import connect, set_status
 from tailor import make_resume
@@ -15,6 +15,9 @@ from tracker import export_tracker
 
 def apply(job, browser, playwright, contexts, profile):
     url, title = job["url"], job["title"]
+    if closed_listing((title or "") + " " + (job.get("jd") or "")):
+        set_status(url, "skipped", apply_result="Listing is no longer accepting applications.")
+        return
     reason = experience_mismatch_reason(job.get("jd") or "")
     if reason or not degree_ok(job.get("jd") or ""):
         set_status(url, "skipped", apply_result=reason or "Requires a postgraduate degree")
@@ -60,6 +63,7 @@ def main():
         browser = p.chromium.launch(headless=False)
         contexts = {}
         try:
+            claimed_jobs = []
             for job in jobs:
                 claim = connect()
                 claimed = claim.execute(
@@ -67,8 +71,9 @@ def main():
                     (job["url"],)).rowcount
                 claim.commit()
                 claim.close()
-                if not claimed:
-                    continue
+                if claimed:
+                    claimed_jobs.append(job)
+            for job in claimed_jobs:
                 try:
                     apply(job, browser, p, contexts, profile)
                 except Exception as e:

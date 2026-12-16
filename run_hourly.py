@@ -4,7 +4,7 @@ from config import (title_ok, years_ok, experience_mismatch_reason, degree_ok, S
                     MIN_CANDIDATE_YEARS, MAX_CANDIDATE_YEARS, CANDIDATE_DEGREE,
                     BOOST_SKILLS)
 from db import connect, seen, add_job, source_due, record_source, discover_company, auto_apply_enabled
-from board_apply import supports_application
+from board_apply import closed_listing, supports_application
 from alert_reader import fetch_alert_jobs
 from browsetools import open_careers_portal, fetch_posting, search_site
 from job_sources import SOURCES, fetch_source, source_enabled
@@ -39,6 +39,10 @@ def score(title, text):
     return json.loads(r["message"]["content"])
 
 def record(url, title, text, source, company="", posted_at="", location=""):
+    if closed_listing((title or "") + " " + (text or "")):
+        add_job(url, title, 0, "Listing is no longer accepting applications.", "skipped",
+                company=company, location=location, source=source, posted_at=posted_at, jd=text)
+        return
     s = score(title, text)
     status = "awaiting_approval" if s["score"] >= MIN_SCORE else "skipped"
     automatic = (status == "awaiting_approval" and auto_apply_enabled()
@@ -120,7 +124,9 @@ def revalidate_pending():
     removed = 0
     for url, title, location, jd in rows:
         reason = None
-        if not title_ok(title or ""):
+        if closed_listing((title or "") + " " + (jd or "")):
+            reason = "Listing is no longer accepting applications."
+        elif not title_ok(title or ""):
             reason = "Title no longer matches target roles"
         elif not location_ok(location or jd or ""):
             reason = "Outside your locations"

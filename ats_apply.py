@@ -3,7 +3,7 @@ import re
 from urllib.parse import urljoin, urlparse
 
 from board_apply import (FEED_SOURCES, LABEL, ats_host, button, career_host,
-                         field_key, visible)
+                         field_key, listing_closed, visible)
 
 CAPTCHA = ("iframe[src*='recaptcha'], iframe[src*='hcaptcha'], "
            "iframe[src*='challenges.cloudflare.com'], .g-recaptcha, .h-captcha, .cf-turnstile")
@@ -15,6 +15,14 @@ EMAIL = "input[type=email], input[name*='email' i], input[id*='email' i]"
 
 def normalized(value):
     return re.sub(r"\s+", " ", str(value or "").lower()).strip(" *?:")
+
+
+def relocation_question(label):
+    text = normalized(label)
+    return (not re.search(r"\b(?:not|never|unable|unwilling)\b", text)
+            and not re.match(r"^(?:why|where|when|how)\b", text)
+            and bool(re.search(r"\b(?:willing|willingness|open)\s+to\s+relocat(?:e|ion|ing)\b|"
+                               r"\bwould you relocate\b|\bcomfortable relocating\b", text)))
 
 
 def permitted(url, job):
@@ -90,6 +98,7 @@ def fill_fields(form, profile):
     answers = {normalized(k): v for k, v in (profile.get("answers") or {}).items() if normalized(k)}
     missing = []
     fields = form.locator("input:not([type=hidden]):not([type=file]):not([type=submit])"
+                          ":not([role=combobox])"
                           ":not([type=button]):not([type=checkbox]):not([type=radio]), textarea, select")
     for i in range(fields.count()):
         field = fields.nth(i)
@@ -99,7 +108,8 @@ def fill_fields(form, profile):
         key = field_key(label)
         if not key and field.get_attribute("type") == "email":
             key = "email"
-        value = answers.get(normalized(label), profile.get(key) if key else None)
+        value = ("Yes" if relocation_question(label) else
+                 answers.get(normalized(label), profile.get(key) if key else None))
         required = field.evaluate("e => e.required || e.getAttribute('aria-required') === 'true'") or "*" in label
         if value is None or str(value) == "":
             if required:
@@ -122,14 +132,17 @@ def fill_fields(form, profile):
         if not radio.is_visible():
             continue
         name = radio.get_attribute("name") or f"unnamed_{i}"
-        question = radio.evaluate("""e => {
+        question = radio.evaluate(r"""e => {
           const group = e.closest('fieldset, [role=radiogroup]');
-          return group ? (group.getAttribute('aria-label') || group.querySelector('legend')?.innerText || '') : '';
+          if (!group) return '';
+          const refs = (group.getAttribute('aria-labelledby') || '').split(/\s+/)
+            .map(id => document.getElementById(id)?.innerText || '').join(' ').trim();
+          return group.getAttribute('aria-label') || refs || group.querySelector('legend')?.innerText || '';
         }""")
         groups.setdefault(name, []).append((radio, question))
     for group in groups.values():
         question = group[0][1]
-        answer = answers.get(normalized(question))
+        answer = "Yes" if relocation_question(question) else answers.get(normalized(question))
         required = any(r.evaluate("e => e.required || e.getAttribute('aria-required') === 'true'")
                        for r, _ in group)
         choice = next((r for r, _ in group if normalized(r.evaluate(LABEL)) == normalized(answer)), None) if answer is not None else None
@@ -138,14 +151,39 @@ def fill_fields(form, profile):
         elif required and not (re.search(r"resume|\bcv\b", question, re.I)
                                and any(r.is_checked() for r, _ in group)):
             missing.append(question or "Required choice")
-    checks = form.locator("input[type=checkbox][required], input[type=checkbox][aria-required=true]")
+    checks = form.locator("input[type=checkbox]")
     for i in range(checks.count()):
         check = checks.nth(i)
         if check.is_visible() and not check.is_checked():
-            missing.append(check.evaluate(LABEL) or "Required checkbox")
-    custom = form.locator("[aria-required=true][role=combobox]:not(select), [aria-required=true][role=radiogroup]")
-    if visible(custom):
-        missing.append("Custom required selection")
+            label = check.evaluate(LABEL)
+            if relocation_question(label):
+                check.check()
+            elif check.evaluate("e => e.required || e.getAttribute('aria-required') === 'true'"):
+                missing.append(label or "Required checkbox")
+    custom = form.locator("[role=combobox]:not(select), [role=radiogroup]")
+    for i in range(custom.count()):
+        field = custom.nth(i)
+        if not field.is_visible():
+            continue
+        label = field.evaluate(LABEL)
+        answer = "Yes" if relocation_question(label) else answers.get(normalized(label))
+        required = field.get_attribute("aria-required") == "true"
+        if answer is not None:
+            try:
+                if field.get_attribute("role") == "radiogroup":
+                    option = visible(field.get_by_role("radio", name=re.compile(
+                        "^" + re.escape(str(answer)) + "$", re.I)))
+                else:
+                    field.click(timeout=3000)
+                    option = visible(field.page.get_by_role("option", name=re.compile(
+                        "^" + re.escape(str(answer)) + "$", re.I)))
+                if option:
+                    option.click(timeout=3000)
+                    continue
+            except Exception:
+                pass
+        if required:
+            missing.append(label or "Custom required selection")
     return missing
 
 
@@ -182,6 +220,8 @@ def apply_ats(browser, job, profile, resume_path, before_submit):
         if not permitted(page.url, job):
             return "manual_link", "Listing redirected to an unsupported site."
         page.wait_for_timeout(1500)
+        if listing_closed(page):
+            return "skipped", "Listing is no longer accepting applications."
         active, form = find_form(page, job)
         if not form:
             links = page.get_by_role("link", name=APPLY_LINK)
@@ -197,6 +237,8 @@ def apply_ats(browser, job, profile, resume_path, before_submit):
                 if not permitted(page.url, job):
                     return "manual_link", "Application redirected to an unsupported site."
                 page.wait_for_timeout(1500)
+                if listing_closed(page):
+                    return "skipped", "Listing is no longer accepting applications."
                 active, form = find_form(page, job)
                 break
         uploaded = False
@@ -230,6 +272,8 @@ def apply_ats(browser, job, profile, resume_path, before_submit):
                 break
             if not permitted(page.url, job):
                 return "manual_link", "Application redirected to an unsupported site."
+            if listing_closed(page):
+                return "skipped", "Listing is no longer accepting applications."
             active, form = find_form(page, job)
         if not form and progressed and uploaded and ats_host(page.url):
             body = page.locator("body")

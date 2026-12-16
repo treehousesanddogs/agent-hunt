@@ -25,7 +25,11 @@ def main():
             print("Sign in in the browser, then close its window to save the session.")
             page.wait_for_event("close", timeout=0)
         finally:
-            context.close()
+            from playwright.sync_api import Error
+            try:
+                context.close()
+            except Error:
+                pass  # The user may already have closed the browser window.
 
 
 if __name__ == "__main__":

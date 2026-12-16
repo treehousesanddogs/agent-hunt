@@ -1,7 +1,7 @@
 """Application flows for signed-in job boards. Unknown answers require review."""
 from pathlib import Path
 import re
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 from config import experience_mismatch_reason
 
@@ -13,6 +13,20 @@ ATS_DOMAINS = ("greenhouse.io", "lever.co", "ashbyhq.com", "smartrecruiters.com"
                "personio.de", "personio.com", "teamtailor.com", "pinpointhq.com",
                "applytojob.com", "recruiting.adp.com", "ultipro.com")
 FEED_SOURCES = ("jobicy", "remotive", "arbeitnow", "adzuna_india")
+
+_CLOSED = re.compile(
+    r"\b(?:no longer accepting applications|not accepting applications|"
+    r"applications (?:are|have been) closed|this (?:job|position|posting) "
+    r"(?:is (?:closed|no longer available)|has (?:expired|been filled))|"
+    r"job (?:posting )?(?:has expired|is closed|no longer available))\b", re.I)
+
+
+def closed_listing(text):
+    return bool(_CLOSED.search(text or ""))
+
+
+def listing_closed(page):
+    return closed_listing(page.locator("body").inner_text())
 
 
 def ats_host(url):
@@ -119,8 +133,47 @@ def success_message(page):
                                     "application sent", "applied successfully"))
 
 
+def apply_company_link(page, job, profile, resume_path, before_submit):
+    link = visible(page.get_by_role("link", name=re.compile(
+        r"^Apply on (?:company|employer) (?:website|site)$", re.I)))
+    popup = None
+    try:
+        if link and link.get_attribute("href"):
+            target = urljoin(page.url, link.get_attribute("href"))
+            if urlparse(target).scheme != "https":
+                return None
+            page.goto(target, wait_until="domcontentloaded", timeout=60000)
+        else:
+            action = button(page, r"^Apply on (?:company|employer) (?:website|site)$")
+            if not action:
+                return None
+            from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+            original_url = page.url
+            try:
+                with page.expect_popup(timeout=5000) as opened:
+                    action.click()
+                popup = opened.value
+                popup.wait_for_load_state("domcontentloaded", timeout=30000)
+            except PlaywrightTimeoutError:
+                if page.url == original_url:
+                    return "manual_link", "Company application button needs review."
+        destination_url = popup.url if popup else page.url
+        destination = urlparse(destination_url)
+        if destination.scheme != "https" or not destination.hostname or board_for(destination_url):
+            return "manual_link", "Company application link needs review."
+        from ats_apply import apply_ats
+        external_job = dict(job, url=destination_url, source="careers", company=destination.hostname)
+        return apply_ats(page.context, external_job, profile, resume_path, before_submit)
+    finally:
+        if popup:
+            popup.close()
+
+
 def apply_linkedin(page, job, profile, resume_path, before_submit):
     page.goto(listing_url(job["url"], "linkedin"), wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_timeout(1500)
+    if listing_closed(page):
+        return "skipped", "Listing is no longer accepting applications."
     if board_for(page.url) != "linkedin":
         return "needs_manual", "LinkedIn redirected away from the job board."
     if any(x in page.url for x in ("/login", "/checkpoint", "/authwall")):
@@ -132,6 +185,9 @@ def apply_linkedin(page, job, profile, resume_path, before_submit):
             return "skipped", reason
     start = button(page, r"^Easy Apply(?: to this job)?$")
     if not start:
+        external = apply_company_link(page, job, profile, resume_path, before_submit)
+        if external:
+            return external
         return "manual_link", "Easy Apply unavailable or listing closed. Check the listing."
     start.click()
     dialog = page.get_by_role("dialog", name=re.compile(r"Apply to", re.I))
@@ -164,6 +220,8 @@ def apply_linkedin(page, job, profile, resume_path, before_submit):
 def apply_naukri(page, job, profile, resume_path, before_submit):
     page.goto(listing_url(job["url"], "naukri"), wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(2000)
+    if listing_closed(page):
+        return "skipped", "Listing is no longer accepting applications."
     if board_for(page.url) != "naukri":
         return "needs_manual", "Naukri redirected away from the job board."
     if visible(page.get_by_role("link", name="Login", exact=True)) or "/nLogin/" in page.url:
@@ -175,6 +233,9 @@ def apply_naukri(page, job, profile, resume_path, before_submit):
             return "skipped", reason
     start = button(page, r"^(Apply|Apply now)$")
     if not start:
+        external = apply_company_link(page, job, profile, resume_path, before_submit)
+        if external:
+            return external
         return "manual_link", "No supported Naukri Apply button found. Check the listing."
     # Naukri can submit directly on the first click.
     before_submit()
