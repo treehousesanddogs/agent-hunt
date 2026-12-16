@@ -3,6 +3,7 @@ import pandas as pd
 import streamlit as st
 import os
 from db import connect, set_status, auto_apply_enabled, set_auto_apply
+from board_apply import supports_application
 from tracker import export_tracker
 
 st.set_page_config(page_title="Job approvals", layout="wide")
@@ -65,16 +66,19 @@ with tab1:
             st.rerun()
 
 with tab2:
-    done = pd.read_sql("""SELECT title, company, status, apply_result, resume_path, url FROM jobs
+    done = pd.read_sql("""SELECT title, company, source, status, apply_result, resume_path, url FROM jobs
         WHERE status IN ('applied','approved','processing','submitting','needs_manual','manual_link','failed')
         ORDER BY found_at DESC""", db)
     st.dataframe(done, hide_index=True)
     todo = done[done["status"].isin(["approved", "needs_manual", "manual_link"])]
-    retryable = (done["status"] == "approved") | (
+    supported = done.apply(lambda r: supports_application(
+        r["url"], r["source"] or "", r["company"] or ""), axis=1) if not done.empty else pd.Series([], dtype=bool)
+    retryable = (done["status"] == "approved") | ((done["status"] == "manual_link") & supported) | (
         (done["status"] == "needs_manual") &
         done["apply_result"].fillna("").str.contains("sign-in required|Unanswered required fields", case=False))
     if retryable.any():
         pending = done[retryable]
+        st.caption("Check that you have not already applied before retrying a listing.")
         retry = st.multiselect("Select approved jobs to run", pending["url"].tolist(),
                                format_func=lambda u: pending[pending["url"] == u]["title"].iloc[0])
         if st.button("Run selected approved jobs", disabled=not retry):

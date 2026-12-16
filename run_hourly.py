@@ -41,7 +41,8 @@ def score(title, text):
 def record(url, title, text, source, company="", posted_at="", location=""):
     s = score(title, text)
     status = "awaiting_approval" if s["score"] >= MIN_SCORE else "skipped"
-    automatic = status == "awaiting_approval" and auto_apply_enabled() and supports_application(url)
+    automatic = (status == "awaiting_approval" and auto_apply_enabled()
+                 and supports_application(url, source, company))
     if automatic:
         status = "approved"
     inserted = add_job(url, title, s["score"], s["reason"], status, company=company,

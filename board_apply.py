@@ -6,6 +6,25 @@ from urllib.parse import urlparse
 from config import experience_mismatch_reason
 
 PROFILE_ROOT = Path(__file__).resolve().parent / ".browser_profiles"
+ATS_DOMAINS = ("greenhouse.io", "lever.co", "ashbyhq.com", "smartrecruiters.com",
+               "workable.com", "myworkdayjobs.com", "icims.com", "jobvite.com",
+               "taleo.net", "successfactors.com", "zohorecruit.com", "darwinbox.in",
+               "oraclecloud.com", "bamboohr.com", "recruitee.com", "breezy.hr",
+               "personio.de", "personio.com", "teamtailor.com", "pinpointhq.com",
+               "applytojob.com", "recruiting.adp.com", "ultipro.com")
+FEED_SOURCES = ("jobicy", "remotive", "arbeitnow", "adzuna_india")
+
+
+def ats_host(url):
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == domain or host.endswith("." + domain) for domain in ATS_DOMAINS)
+
+
+def career_host(url, company):
+    host = (urlparse(url).hostname or "").lower().removeprefix("www.")
+    origin = (company if isinstance(company, str) else "").lower().removeprefix("www.").split(":")[0]
+    return bool(origin and host and (host == origin or host.endswith("." + origin)
+                                     or origin.endswith("." + host)))
 
 
 def board_for(url):
@@ -15,7 +34,7 @@ def board_for(url):
             return board
     return None
 
-def supports_application(url):
+def supports_application(url, source="", company=""):
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     if parsed.scheme != "https":
@@ -25,8 +44,8 @@ def supports_application(url):
         return bool(re.search(r"/(?:comm/)?jobs/view/\d+", parsed.path))
     if board == "naukri":
         return "/jd/" in parsed.path or "/job-listings-" in parsed.path
-    return any(host == domain or host.endswith("." + domain)
-               for domain in ("greenhouse.io", "lever.co"))
+    return (ats_host(url) or source in FEED_SOURCES
+            or (source == "careers" and career_host(url, company)))
 
 
 def profile_dir(board):
@@ -78,44 +97,19 @@ def field_key(label):
     return next((key for pattern, key in rules if re.fullmatch(pattern, label)), None)
 
 
-LABEL = """el => {
+LABEL = r"""el => {
   const labels = Array.from(el.labels || []).map(x => x.innerText).join(' ');
-  return (el.getAttribute('aria-label') || labels ||
+  const refs = (el.getAttribute('aria-labelledby') || '').split(/\s+/)
+    .map(id => document.getElementById(id)?.innerText || '').join(' ').trim();
+  return (el.getAttribute('aria-label') || labels || refs ||
           el.getAttribute('placeholder') || '').trim();
 }"""
 
 
 def fill_known(scope, profile):
-    """Fill only recognizable fields with explicitly supplied profile values."""
-    missing = []
-    fields = scope.locator("input:not([type=hidden]):not([type=file]):not([type=submit])"
-                           ":not([type=checkbox]):not([type=radio]):not([type=button]), textarea, select")
-    for i in range(fields.count()):
-        el = fields.nth(i)
-        if not el.is_visible():
-            continue
-        label = el.evaluate(LABEL)
-        required = el.evaluate("e => e.required || e.getAttribute('aria-required') === 'true'") or "*" in label
-        key = field_key(label)
-        value = profile.get(key) if key else None
-        tag = el.evaluate("e => e.tagName.toLowerCase()")
-        if value is not None and str(value) != "":
-            if tag == "select":
-                try:
-                    el.select_option(label=str(value))
-                except Exception:
-                    if required:
-                        missing.append(label or "selection")
-            elif el.input_value() != str(value):
-                el.fill(str(value))
-        elif required and not el.input_value():
-            missing.append(label or "required field")
-    choices = scope.locator("input[type=checkbox][required], input[type=radio][required]")
-    for i in range(choices.count()):
-        el = choices.nth(i)
-        if el.is_visible() and not el.is_checked():
-            missing.append(el.evaluate(LABEL) or "required choice")
-    return missing
+    """Use the same explicit profile answers as hosted application forms."""
+    from ats_apply import fill_fields
+    return fill_fields(scope, profile)
 
 
 def success_message(page):
