@@ -61,7 +61,7 @@ def application_form(page, job):
             continue
         upload = resume_input(form)
         submit = button(form, SUBMIT)
-        if not upload or not submit:
+        if not submit:
             continue
         action = form.get_attribute("action")
         if action and not permitted(urljoin(page.url, action), job):
@@ -217,9 +217,14 @@ def apply_ats(browser, job, profile, resume_path, before_submit):
     page = browser.new_page()
     try:
         page.goto(job["url"], wait_until="domcontentloaded", timeout=60000)
+        if (not permitted(page.url, job) and job.get("source") in FEED_SOURCES
+                and urlparse(page.url).scheme == "https" and urlparse(page.url).hostname):
+            job = dict(job, url=page.url, source="careers", company=urlparse(page.url).hostname)
         if not permitted(page.url, job):
             return "manual_link", "Listing redirected to an unsupported site."
         page.wait_for_timeout(1500)
+        if confirmed(page):
+            return "applied", "Employer site confirmed submission"
         if listing_closed(page):
             return "skipped", "Listing is no longer accepting applications."
         active, form = find_form(page, job)
@@ -231,8 +236,13 @@ def apply_ats(browser, job, profile, resume_path, before_submit):
                 if not link.is_visible() or not href:
                     continue
                 target = urljoin(page.url, href)
-                if target == page.url or not permitted(target, job):
+                if target == page.url or urlparse(target).scheme != "https":
                     continue
+                if not permitted(target, job):
+                    host = urlparse(target).hostname
+                    if not host:
+                        continue
+                    job = dict(job, url=target, source="careers", company=host)
                 page.goto(target, wait_until="domcontentloaded", timeout=60000)
                 if not permitted(page.url, job):
                     return "manual_link", "Application redirected to an unsupported site."

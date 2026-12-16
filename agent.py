@@ -1,4 +1,6 @@
 import ollama, json
+from onboarding import ensure_config
+ensure_config()
 from browsetools import open_careers_portal, list_job_links, read_job_posting, save_match
 from config import (TARGET_TITLES, EXCLUDE_TITLES, MIN_CANDIDATE_YEARS,
                     MAX_CANDIDATE_YEARS, CANDIDATE_DEGREE)

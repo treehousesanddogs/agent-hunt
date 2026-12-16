@@ -15,7 +15,7 @@ if not os.path.exists(PYW):
     PYW = PYEXE
 
 PIP_NAMES = {"docx": "python-docx", "bs4": "beautifulsoup4"}
-REQUIRED = ["ollama", "streamlit", "playwright", "docx", "openpyxl", "pandas", "bs4", "requests"]
+REQUIRED = ["ollama", "streamlit", "playwright", "docx", "openpyxl", "pandas", "bs4", "requests", "pypdf"]
 
 STR = {"type": "string"}
 def _arr(item): return {"type": "array", "items": item}
@@ -252,14 +252,18 @@ class App:
             self.log(f"  python -m pip install {pkgs}")
             return
         if not os.path.exists("resume.txt"):
-            self.log("resume.txt not found. Put your resume text in this folder as resume.txt, then launch again.")
+            from onboarding import ensure_config
+            ensure_config()
+            self.open_dashboard()
+            self.log("Upload your PDF and complete applicant setup in the dashboard. "
+                     "Then set up board sign-ins and use Scan for jobs now.")
             return
         if not (os.environ.get("GMAIL_ADDRESS") and os.environ.get("GMAIL_APP_PASSWORD")):
             self.log("Note: GMAIL_ADDRESS / GMAIL_APP_PASSWORD are not set, so LinkedIn and Naukri alert emails will be skipped.")
         if not ensure_ollama(self.log):
             return
         ensure_model(self.log)
-        if not os.path.exists("master_resume.json"):
+        if not os.path.exists("master_resume.json") and not os.path.exists("resume_uploaded.pdf"):
             build_master(self.log)
         if not os.path.exists("applicant.json"):
             build_applicant(self.log)
@@ -267,6 +271,12 @@ class App:
             ensure_career_pages(self.log)
         ensure_schedule(self.log)
 
+        if not self.open_dashboard():
+            return
+        self.log("__ready__")
+        self.scan()
+
+    def open_dashboard(self):
         if wait_port(8501, 1):
             self.log("Dashboard already running.")
         else:
@@ -279,11 +289,10 @@ class App:
                 stdout=f, stderr=f, cwd=HERE, creationflags=NOWIN)
             if not wait_port(8501, 40):
                 self.log("Dashboard did not start. See logs/dashboard.log.")
-                return
+                return False
         webbrowser.open(URL)
         self.log("Dashboard is open in your browser.")
-        self.log("__ready__")
-        self.scan()
+        return True
 
     def scan(self):
         if self.scanning:

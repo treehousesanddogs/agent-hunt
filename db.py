@@ -98,6 +98,8 @@ def set_status(url, status, **fields):
 
 def application_outcome(status, result=""):
     detail = (result or "").lower()
+    if status == "external_posting":
+        return "External posting"
     if status == "applied":
         return "Submitted"
     if status == "submitting":

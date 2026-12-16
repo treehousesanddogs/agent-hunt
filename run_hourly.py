@@ -1,4 +1,6 @@
 import json, logging, ollama, os, subprocess, sys
+from onboarding import ensure_config
+ensure_config()
 from urllib.parse import urlparse
 from config import (title_ok, years_ok, experience_mismatch_reason, degree_ok, SEARCH_TERMS, location_ok,
                     MIN_CANDIDATE_YEARS, MAX_CANDIDATE_YEARS, CANDIDATE_DEGREE,
@@ -13,7 +15,7 @@ from tracker import export_tracker
 os.makedirs("logs", exist_ok=True)
 logging.basicConfig(filename=os.path.join("logs", "run.log"), level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(message)s")
-RESUME = open("resume.txt", encoding="utf-8").read()
+RESUME = open("resume.txt", encoding="utf-8").read() if os.path.exists("resume.txt") else ""
 MIN_SCORE = 70
 SCHEMA = {"type": "object", "properties": {"score": {"type": "integer"},
           "reason": {"type": "string"}}, "required": ["score", "reason"]}
@@ -203,6 +205,9 @@ def public_sources():
 
 def main():
     logging.info("run started")
+    if not RESUME:
+        logging.warning("Upload a resume in the dashboard before scanning.")
+        return
     try:
         ollama.list()
     except Exception:

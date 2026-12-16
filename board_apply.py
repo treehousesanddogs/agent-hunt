@@ -3,6 +3,8 @@ from pathlib import Path
 import re
 from urllib.parse import urljoin, urlparse
 
+from onboarding import ensure_config
+ensure_config()
 from config import experience_mismatch_reason
 
 PROFILE_ROOT = Path(__file__).resolve().parent / ".browser_profiles"
@@ -107,6 +109,12 @@ def field_key(label):
         (r"(?:github|github profile|github url)", "github"),
         (r"(?:current company|current employer)", "current_company"),
         (r"(?:current title|current designation)", "current_title"),
+        (r"(?:country|country of residence)", "country"),
+        (r"(?:country code|phone country code|dialing code|dialling code)", "country_code"),
+        (r"(?:salutation|title|honorific)", "salutation"),
+        (r"(?:degree|highest degree|highest qualification)", "degree"),
+        (r"(?:school|university|college|institution)", "school"),
+        (r"(?:graduation year|year of graduation)", "graduation_year"),
     )
     return next((key for pattern, key in rules if re.fullmatch(pattern, label)), None)
 
@@ -128,14 +136,27 @@ def fill_known(scope, profile):
 
 def success_message(page):
     text = page.locator("body").inner_text().lower()
-    return any(s in text for s in ("application submitted", "application has been submitted",
+    return bool(button(page, r"^Applied$")) or any(s in text for s in ("application submitted", "application has been submitted",
                                     "your application was sent", "successfully applied",
-                                    "application sent", "applied successfully"))
+                                    "application sent", "applied successfully", "you applied to this job"))
+
+
+def apply_external(context, destination_url, job, profile, resume_path, before_submit):
+    destination = urlparse(destination_url)
+    if destination.scheme != "https" or not destination.hostname or board_for(destination_url):
+        return "external_posting", "External posting needs review."
+    from ats_apply import apply_ats
+    external_job = dict(job, url=destination_url, source="careers", company=destination.hostname)
+    status, result = apply_ats(context, external_job, profile, resume_path, before_submit)
+    if status == "manual_link" or (status == "needs_manual" and
+            "submission attempted" not in result.lower()):
+        return "external_posting", "External posting: " + result + " " + destination_url
+    return status, result
 
 
 def apply_company_link(page, job, profile, resume_path, before_submit):
     link = visible(page.get_by_role("link", name=re.compile(
-        r"^Apply on (?:company|employer) (?:website|site)$", re.I)))
+        r"^(?:Apply on (?:company|employer) (?:website|site)|Apply externally|Apply on website|Apply)$", re.I)))
     popup = None
     try:
         if link and link.get_attribute("href"):
@@ -145,6 +166,8 @@ def apply_company_link(page, job, profile, resume_path, before_submit):
             page.goto(target, wait_until="domcontentloaded", timeout=60000)
         else:
             action = button(page, r"^Apply on (?:company|employer) (?:website|site)$")
+            if not action and board_for(page.url) == "linkedin":
+                action = button(page, r"^Apply$")
             if not action:
                 return None
             from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -156,14 +179,9 @@ def apply_company_link(page, job, profile, resume_path, before_submit):
                 popup.wait_for_load_state("domcontentloaded", timeout=30000)
             except PlaywrightTimeoutError:
                 if page.url == original_url:
-                    return "manual_link", "Company application button needs review."
+                    return "external_posting", "External posting button needs review."
         destination_url = popup.url if popup else page.url
-        destination = urlparse(destination_url)
-        if destination.scheme != "https" or not destination.hostname or board_for(destination_url):
-            return "manual_link", "Company application link needs review."
-        from ats_apply import apply_ats
-        external_job = dict(job, url=destination_url, source="careers", company=destination.hostname)
-        return apply_ats(page.context, external_job, profile, resume_path, before_submit)
+        return apply_external(page.context, destination_url, job, profile, resume_path, before_submit)
     finally:
         if popup:
             popup.close()
@@ -172,6 +190,8 @@ def apply_company_link(page, job, profile, resume_path, before_submit):
 def apply_linkedin(page, job, profile, resume_path, before_submit):
     page.goto(listing_url(job["url"], "linkedin"), wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(1500)
+    if success_message(page):
+        return "applied", "LinkedIn shows this job as applied."
     if listing_closed(page):
         return "skipped", "Listing is no longer accepting applications."
     if board_for(page.url) != "linkedin":
@@ -220,6 +240,8 @@ def apply_linkedin(page, job, profile, resume_path, before_submit):
 def apply_naukri(page, job, profile, resume_path, before_submit):
     page.goto(listing_url(job["url"], "naukri"), wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(2000)
+    if success_message(page):
+        return "applied", "Naukri shows this job as applied."
     if listing_closed(page):
         return "skipped", "Listing is no longer accepting applications."
     if board_for(page.url) != "naukri":
@@ -238,9 +260,20 @@ def apply_naukri(page, job, profile, resume_path, before_submit):
             return external
         return "manual_link", "No supported Naukri Apply button found. Check the listing."
     # Naukri can submit directly on the first click.
+    opened = []
+    page.on("popup", lambda popup: opened.append(popup))
     before_submit()
     start.click()
     page.wait_for_timeout(2000)
+    if opened:
+        popup = opened[0]
+        try:
+            popup.wait_for_load_state("domcontentloaded", timeout=30000)
+            return apply_external(page.context, popup.url, job, profile, resume_path, before_submit)
+        finally:
+            popup.close()
+    if board_for(page.url) != "naukri":
+        return apply_external(page.context, page.url, job, profile, resume_path, before_submit)
     if success_message(page):
         return "applied", "Naukri confirmed submission"
     dialog = visible(page.get_by_role("dialog"))

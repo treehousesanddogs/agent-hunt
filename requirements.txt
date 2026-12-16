@@ -6,3 +6,4 @@ playwright
 requests
 streamlit
 python-docx
+pypdf

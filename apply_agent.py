@@ -2,6 +2,8 @@
 import argparse
 import json
 import sqlite3
+from onboarding import PDF, ensure_config
+ensure_config()
 
 from playwright.sync_api import sync_playwright
 
@@ -9,7 +11,6 @@ from ats_apply import apply_ats
 from board_apply import apply_board, board_for, closed_listing, profile_dir, supports_application
 from config import degree_ok, experience_mismatch_reason
 from db import connect, set_status
-from tailor import make_resume
 from tracker import export_tracker
 
 
@@ -22,11 +23,12 @@ def apply(job, browser, playwright, contexts, profile):
     if reason or not degree_ok(job.get("jd") or ""):
         set_status(url, "skipped", apply_result=reason or "Requires a postgraduate degree")
         return
-    if not supports_application(url, job.get("source") or "", job.get("company") or ""):
-        set_status(url, "manual_link", apply_result="Unsupported application destination.")
-        return
-    resume_path, _ = make_resume(title, job.get("jd") or title,
-                                 f'{job.get("company") or ""}_{title}')
+    if PDF.exists():
+        resume_path = str(PDF)
+    else:
+        from tailor import make_resume
+        resume_path, _ = make_resume(title, job.get("jd") or title,
+                                     f'{job.get("company") or ""}_{title}')
 
     def before_submit():
         set_status(url, "submitting", resume_path=resume_path,
@@ -40,7 +42,18 @@ def apply(job, browser, playwright, contexts, profile):
         status, result = apply_board(contexts[board], board, job, profile,
                                      resume_path, before_submit)
     else:
+        if (not supports_application(url, job.get("source") or "", job.get("company") or "")
+                or job.get("source") not in ("careers", "jobicy", "remotive", "arbeitnow", "adzuna_india")):
+            from urllib.parse import urlparse
+            destination = urlparse(url)
+            if destination.scheme != "https" or not destination.hostname:
+                set_status(url, "external_posting", apply_result="External posting needs review.")
+                return
+            job = dict(job, source="careers", company=destination.hostname)
         status, result = apply_ats(browser, job, profile, resume_path, before_submit)
+        if status == "manual_link" or (status == "needs_manual" and
+                "submission attempted" not in result.lower()):
+            status, result = "external_posting", "External posting: " + result
     set_status(url, status, resume_path=resume_path, apply_result=result)
 
 

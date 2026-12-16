@@ -1,4 +1,6 @@
 import ollama, json
+from onboarding import ensure_config
+ensure_config()
 from config import title_ok, years_ok, degree_ok, location_ok
 from alert_reader import fetch_alert_jobs
 from browsetools import save_match

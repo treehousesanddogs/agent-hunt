@@ -2,13 +2,29 @@ import subprocess, sys
 import pandas as pd
 import streamlit as st
 import os
+from onboarding import ensure_config, render_setup
+ensure_config()
 from db import connect, set_status, auto_apply_enabled, set_auto_apply, application_outcome
 from board_apply import supports_application
 from tracker import export_tracker
 
 st.set_page_config(page_title="Job approvals", layout="wide")
 st.title("Job approvals")
+render_setup(st)
 db = connect()
+
+if os.path.exists("resume.txt") and os.path.exists("applicant.json"):
+    if st.button("Scan for jobs now"):
+        process = st.session_state.get("scan_process")
+        if process is None or process.poll() is not None:
+            os.makedirs("logs", exist_ok=True)
+            with open("logs/run_console.log", "a", encoding="utf-8") as log:
+                st.session_state["scan_process"] = subprocess.Popen(
+                    [sys.executable, "run_hourly.py"], stdout=log, stderr=subprocess.STDOUT,
+                    creationflags=0x08000000 if os.name == "nt" else 0)
+            st.info("Scan started. Refresh the page to see new listings.")
+        else:
+            st.info("A scan is already running.")
 
 enabled = auto_apply_enabled()
 choice = st.checkbox("Automatically apply to new matching jobs", value=enabled)
@@ -45,14 +61,23 @@ with tab1:
     if waiting.empty:
         st.info("Nothing waiting. The agent adds new matches every hour.")
     else:
-        waiting.insert(0, "Approve", False)
-        edited = st.data_editor(
-            waiting, hide_index=True,
-            column_config={"Approve": st.column_config.CheckboxColumn("Select"),
-                           "url": st.column_config.LinkColumn("Link", display_text="Open"),
-                           "reason": st.column_config.TextColumn("Why it matches", width="large")},
-            disabled=[c for c in waiting.columns if c != "Approve"])
-        picked = edited[edited["Approve"]]["url"].tolist()
+        st.dataframe(waiting, hide_index=True, column_config={
+            "url": st.column_config.LinkColumn("Link", display_text="Open"),
+            "reason": st.column_config.TextColumn("Why it matches", width="large")})
+        urls = waiting["url"].tolist()
+        st.session_state["approval_selection"] = [
+            u for u in st.session_state.get("approval_selection", []) if u in urls]
+        def select_all():
+            st.session_state["approval_selection"] = urls.copy()
+        def clear_selection():
+            st.session_state["approval_selection"] = []
+        a, b = st.columns(2)
+        a.button("Select all", on_click=select_all)
+        b.button("Clear selection", on_click=clear_selection)
+        names = dict(zip(waiting["url"], waiting["title"].fillna("") + " — " +
+                         waiting["company"].fillna("")))
+        picked = st.multiselect("Select listings", urls, key="approval_selection",
+                                format_func=lambda u: names[u] + " · " + u)
         c1, c2 = st.columns(2)
         if c1.button(f"Approve {len(picked)} and apply", type="primary", disabled=not picked):
             for u in picked:
@@ -67,12 +92,12 @@ with tab1:
 
 with tab2:
     done = pd.read_sql("""SELECT title, company, source, status, apply_result, resume_path, url FROM jobs
-        WHERE status IN ('applied','approved','processing','submitting','needs_manual','manual_link','failed')
+        WHERE status IN ('applied','approved','processing','submitting','needs_manual','manual_link','external_posting','failed')
            OR (status='skipped' AND coalesce(apply_result,'') <> '')
         ORDER BY found_at DESC""", db)
     done["outcome"] = [application_outcome(s, r) for s, r in
                        zip(done["status"], done["apply_result"].fillna(""))]
-    outcomes = ["Submitted", "Not submitted", "Unconfirmed", "Queued", "In progress", "Failed / review"]
+    outcomes = ["Submitted", "Not submitted", "External posting", "Unconfirmed", "Queued", "In progress", "Failed / review"]
     selected_outcomes = st.multiselect("Filter by outcome", outcomes, default=outcomes)
     st.dataframe(done[done["outcome"].isin(selected_outcomes)], hide_index=True,
                  column_order=["title", "company", "outcome", "apply_result", "url", "status", "resume_path"],
@@ -80,7 +105,7 @@ with tab2:
                                 "outcome": st.column_config.TextColumn("Outcome"),
                                 "apply_result": st.column_config.TextColumn("Result", width="large")})
     st.caption("Submitted means confirmation was recorded. Unconfirmed entries need a check on the employer site before retrying.")
-    todo = done[done["status"].isin(["approved", "needs_manual", "manual_link"])]
+    todo = done[done["status"].isin(["approved", "needs_manual", "manual_link", "external_posting"])]
     supported = done.apply(lambda r: supports_application(
         r["url"], r["source"] or "", r["company"] or ""), axis=1) if not done.empty else pd.Series([], dtype=bool)
     retryable = (done["status"] == "approved") | ((done["status"] == "manual_link") & supported) | (
