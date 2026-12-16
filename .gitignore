@@ -15,6 +15,7 @@ tracker_new.xlsx
 /applicant.json
 /career_pages.txt
 /resumes/
+/.browser_profiles/
 /.env
 /.env.*
 !/.env.example

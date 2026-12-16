@@ -15,7 +15,7 @@ RESUME:
 Target titles include: {", ".join(TARGET_TITLES)}.
 Skip titles containing: {", ".join(EXCLUDE_TITLES)}.
 The candidate has {MIN_CANDIDATE_YEARS}-{MAX_CANDIDATE_YEARS} years of experience and a {CANDIDATE_DEGREE}.
-Prefer roles whose stated experience band includes 2-3 years. Reject roles whose minimum exceeds {MAX_CANDIDATE_YEARS} years, whose stated maximum is below {MIN_CANDIDATE_YEARS} years, or that require a postgraduate degree. Treat preferred qualifications as optional.
+Prefer roles whose stated experience band overlaps {MIN_CANDIDATE_YEARS}-{MAX_CANDIDATE_YEARS} years. Reject roles whose minimum exceeds {MAX_CANDIDATE_YEARS} years or that require a postgraduate degree. Treat preferred qualifications as optional.
 
 Process: call open_careers_portal on the company careers URL. It follows redirects to
 the real job portal. From the job links returned, pick up to 5 relevant titles, call

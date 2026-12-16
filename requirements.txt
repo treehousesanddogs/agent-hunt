@@ -5,3 +5,4 @@ pandas
 playwright
 requests
 streamlit
+python-docx

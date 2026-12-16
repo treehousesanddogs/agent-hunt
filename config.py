@@ -18,13 +18,13 @@ BOOST_SKILLS = [
 EXCLUDE_TITLES = ["senior", "sr", "principal", "director", "vp", "head", "lead",
                   "general manager", "staff", "architect"]
 
-MIN_CANDIDATE_YEARS = 2
+MIN_CANDIDATE_YEARS = 0
 MAX_CANDIDATE_YEARS = 3
 MAX_MIN_YEARS = MAX_CANDIDATE_YEARS
-CANDIDATE_DEGREE = "bachelor's degree"
+CANDIDATE_DEGREE = "bachelors degree"
 
 _YEARS_RE = re.compile(
-    r"(?P<minimum>\d+)\s*(?:(?:-|–|to)\s*(?P<maximum>\d+)|\+|plus)?\s*(?:years?|yrs?)\b",
+    r"(?<![\d.])(?P<minimum>\d+(?:\.\d+)?)\s*(?:(?:-|–|to)\s*(?P<maximum>\d+(?:\.\d+)?)|\+|plus)?\s*(?:years?|yrs?)\b",
     re.I,
 )
 _ADVANCED_DEGREE_RE = re.compile(
@@ -37,7 +37,7 @@ _REQUIRED_RE = re.compile(
 _PREFERRED_RE = re.compile(r"\b(?:preferred|desired|nice to have|a plus|bonus)\b", re.I)
 
 def experience_ok(text):
-    """Keep roles whose stated experience band can fit the candidate's 2–3 years."""
+    """Keep roles whose stated experience band overlaps 0–3 years."""
     return experience_mismatch_reason(text) is None
 
 def experience_mismatch_reason(text):
@@ -47,10 +47,10 @@ def experience_mismatch_reason(text):
         nearby = value[max(0, start - 55):min(len(value), end + 65)]
         if not re.search(r"\b(?:experience|experienced|work|professional|industry)\b", nearby, re.I):
             continue
-        if int(match.group("minimum")) > MAX_CANDIDATE_YEARS:
+        if float(match.group("minimum")) > MAX_CANDIDATE_YEARS:
             return f"Requires more than {MAX_CANDIDATE_YEARS} years of experience"
         maximum = match.group("maximum")
-        if maximum and int(maximum) < MIN_CANDIDATE_YEARS:
+        if maximum and float(maximum) < MIN_CANDIDATE_YEARS:
             return f"Targets roles below {MIN_CANDIDATE_YEARS} years of experience"
     return None
 
@@ -86,8 +86,7 @@ SEARCH_TERMS = [
 
 # Keep only jobs whose posting mentions one of these. Empty list = no location filter.
 # Big companies list jobs worldwide, so fill this in, e.g. ["india", "chennai", "pune", "gurgaon"]
-LOCATIONS = ["India", "Chennai", "Pune", "Bangalore", "Bengaluru", "Gurgaon",
-             "Gurugram", "Hyderabad", "Noida", "Mumbai"]
+LOCATIONS = []
 
 def location_ok(text):
     value = text.lower()

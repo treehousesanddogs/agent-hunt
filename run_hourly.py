@@ -1,9 +1,10 @@
-import json, logging, ollama, os
+import json, logging, ollama, os, subprocess, sys
 from urllib.parse import urlparse
 from config import (title_ok, years_ok, experience_mismatch_reason, degree_ok, SEARCH_TERMS, location_ok,
                     MIN_CANDIDATE_YEARS, MAX_CANDIDATE_YEARS, CANDIDATE_DEGREE,
                     BOOST_SKILLS)
-from db import connect, seen, add_job, source_due, record_source, discover_company
+from db import connect, seen, add_job, source_due, record_source, discover_company, auto_apply_enabled
+from board_apply import supports_application
 from alert_reader import fetch_alert_jobs
 from browsetools import open_careers_portal, fetch_posting, search_site
 from job_sources import SOURCES, fetch_source, source_enabled
@@ -16,17 +17,19 @@ RESUME = open("resume.txt", encoding="utf-8").read()
 MIN_SCORE = 70
 SCHEMA = {"type": "object", "properties": {"score": {"type": "integer"},
           "reason": {"type": "string"}}, "required": ["score", "reason"]}
+AUTO_QUEUE = []
 
 def score(title, text):
     r = ollama.chat(model="qwen3:8b", format=SCHEMA,
         options={"temperature": 0, "num_ctx": 12000},
         messages=[{"role": "system", "content":
                    "Score 0-100 how well this job fits the resume. Judge only from the text "
-                   "given; be conservative when details are missing. The candidate has "
-                   f"{MIN_CANDIDATE_YEARS}-{MAX_CANDIDATE_YEARS} years of experience and a "
-                   f"{CANDIDATE_DEGREE}. Treat a stated minimum above {MAX_CANDIDATE_YEARS} "
+                   "given; be conservative when details are missing. The search target is "
+                   f"{MIN_CANDIDATE_YEARS}-{MAX_CANDIDATE_YEARS} years and a "
+                   f"{CANDIDATE_DEGREE}; use the resume for actual experience. "
+                   f"Treat a stated minimum above {MAX_CANDIDATE_YEARS} "
                    f"years or a stated range ending below {MIN_CANDIDATE_YEARS} years as a major "
-                   "mismatch. Prefer roles whose stated experience band includes 2-3 years. "
+                   "mismatch. Prefer roles whose stated experience band overlaps 0-3 years. "
                    "A mandatory postgraduate degree is a major mismatch. Treat preferred "
                    "qualifications as bonuses, not requirements. Give strongest credit for direct "
                    f"evidence of these skills: {', '.join(BOOST_SKILLS)}. Score relevant skills, "
@@ -38,8 +41,13 @@ def score(title, text):
 def record(url, title, text, source, company="", posted_at="", location=""):
     s = score(title, text)
     status = "awaiting_approval" if s["score"] >= MIN_SCORE else "skipped"
-    add_job(url, title, s["score"], s["reason"], status, company=company, location=location,
-            source=source, posted_at=posted_at, jd=text)
+    automatic = status == "awaiting_approval" and auto_apply_enabled() and supports_application(url)
+    if automatic:
+        status = "approved"
+    inserted = add_job(url, title, s["score"], s["reason"], status, company=company,
+                       location=location, source=source, posted_at=posted_at, jd=text)
+    if automatic and inserted:
+        AUTO_QUEUE.append(url)
     logging.info("%s | %s | %s", s["score"], title, url)
 
 def alerts():
@@ -128,6 +136,25 @@ def revalidate_pending():
     if removed:
         logging.info("revalidation: moved %d old matches out of approval queue", removed)
 
+def reconsider_skipped():
+    """Re-score jobs excluded by the previous experience or location filter."""
+    db = connect()
+    rows = db.execute("""SELECT url,title,jd FROM jobs WHERE status='skipped'
+        AND (reason LIKE 'Targets roles below % years of experience'
+             OR reason='Outside your locations')""").fetchall()
+    for url, title, jd in rows:
+        if not jd or not title_ok(title or "") or not years_ok(jd) or not degree_ok(jd):
+            continue
+        try:
+            s = score(title, jd)
+            status = "awaiting_approval" if s["score"] >= MIN_SCORE else "skipped"
+            db.execute("UPDATE jobs SET score=?,reason=?,status=? WHERE url=? AND status='skipped'",
+                       (s["score"], s["reason"], status, url))
+            db.commit()
+        except Exception:
+            logging.exception("Could not reconsider %s", url)
+    db.close()
+
 def public_sources():
     """Poll publisher-provided feeds and grow the company registry from live listings."""
     for name, (kind, endpoint, interval) in SOURCES.items():
@@ -176,10 +203,18 @@ def main():
         return
     connect().close()
     revalidate_pending()
+    reconsider_skipped()
     alerts()
     public_sources()
     careers()
     export_tracker()
+    if AUTO_QUEUE and auto_apply_enabled():
+        args = [sys.executable, "apply_agent.py"]
+        for url in AUTO_QUEUE:
+            args.extend(["--job-url", url])
+        with open("apply.log", "a", encoding="utf-8") as log:
+            subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT,
+                             creationflags=0x08000000 if os.name == "nt" else 0)
     logging.info("run finished")
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 A local job-search assistant. It gathers jobs from email alerts, publisher-provided feeds, and optional company career pages; filters and scores them against `resume.txt`; stores them in SQLite; and puts suitable matches in the Streamlit approval dashboard. Applying remains a separate human-reviewed step.
 
-The matching filters use the configured candidate profile: 2–3 years of experience and a bachelor's degree. Explicit experience bands whose minimum is above three years or maximum below two years are skipped, as are explicit mandatory postgraduate-degree requirements. Preferred qualifications do not trigger those hard exclusions. Listings without a clear experience statement remain eligible for conservative resume-based scoring.
+The search targets roles accepting 0–3 years of experience and a bachelor's degree, with no location filter. Roles requiring more than three years or an explicit mandatory postgraduate degree are skipped. Preferred qualifications do not trigger those exclusions. Listings without a clear experience statement remain eligible for resume-based scoring. Individual feeds may still cover specific countries.
 
 ## Discovery
 
@@ -18,7 +18,11 @@ Install the packages in `requirements.txt`, install the Playwright Chromium brow
 
 Copy `resume.example.txt` to `resume.txt`, `applicant.example.json` to `applicant.json`, and `career_pages.example.txt` to `career_pages.txt`, then fill in your local copies. Keep those filled-in files private. `.env.example` documents optional environment variable names; it contains no credentials and is not loaded automatically. Set Gmail variables only if you want email-alert import. Adzuna stays disabled unless both Adzuna variables are set. Email alert failures are logged and skipped.
 
-Applications are submitted only after you select jobs and press **Approve … and apply** in the dashboard. The helper can submit supported Greenhouse and Lever forms after filling the applicant profile. It stops for CAPTCHA, missing required fields, or an unavailable submit button. Other destinations, including LinkedIn and Naukri, open for you to apply manually; this tool does not sign in to or sync those accounts. Review your profile and each selected job before approving.
+The dashboard's **Automatically apply to new matching jobs** setting sends newly scored matches to the application worker when enabled. New installations default to off. You can also select individual jobs and press **Approve … and apply**. The worker supports Greenhouse, Lever, LinkedIn Easy Apply and supported Naukri Apply forms. External destinations, unknown required answers, CAPTCHA and uncertain submission results need review. Check **Applied / needs you** for outcomes. Previously approved jobs can be run explicitly from that tab.
+
+For LinkedIn and Naukri, use **Job board sign-in** in the dashboard to open a browser, sign in yourself, then close the browser window. The worker uses the resulting local browser profiles. Keep `.browser_profiles/` private because it contains session cookies. Fill in `applicant.json` with accurate answers, including notice period and CTC where applicable. The worker cannot use a session until setup is complete. Browser layouts can change, and some applications will need manual completion.
+
+LinkedIn's [automated activity policy](https://www.linkedin.com/help/linkedin/answer/a1341543) prohibits third-party tools that automate activity and says accounts may be restricted. Naukri also offers its own [Neo auto apply agent](https://www.naukri.com/naukri360/neo-auto-apply-job-agent). Review the platform's terms before enabling automatic applications.
 
 ## Local files
 

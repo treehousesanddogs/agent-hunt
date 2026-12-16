@@ -19,6 +19,8 @@ def connect():
         name TEXT PRIMARY KEY, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
         source TEXT NOT NULL, jobs_found INTEGER DEFAULT 0,
         sample_job_url TEXT DEFAULT '')""")
+    db.execute("""CREATE TABLE IF NOT EXISTS settings(
+        key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
     db.commit()
     return db
 
@@ -66,10 +68,24 @@ def seen(url):
 def add_job(url, title, score, reason, status, company="", location="",
             source="", posted_at="", jd=""):
     db = connect()
-    db.execute("""INSERT OR IGNORE INTO jobs
+    inserted = db.execute("""INSERT OR IGNORE INTO jobs
         (url,title,score,reason,status,found_at,company,location,source,posted_at,jd)
         VALUES(?,?,?,?,?,datetime('now','localtime'),?,?,?,?,?)""",
-        (url, title, score, reason, status, company, location, source, posted_at, jd))
+        (url, title, score, reason, status, company, location, source, posted_at, jd)).rowcount
+    db.commit()
+    db.close()
+    return bool(inserted)
+
+def auto_apply_enabled():
+    db = connect()
+    row = db.execute("SELECT value FROM settings WHERE key='auto_apply'").fetchone()
+    db.close()
+    return bool(row and row[0] == "1")
+
+def set_auto_apply(enabled):
+    db = connect()
+    db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('auto_apply',?)",
+               ("1" if enabled else "0",))
     db.commit()
     db.close()
 

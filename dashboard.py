@@ -2,12 +2,36 @@ import subprocess, sys
 import pandas as pd
 import streamlit as st
 import os
-from db import connect, set_status
+from db import connect, set_status, auto_apply_enabled, set_auto_apply
 from tracker import export_tracker
 
 st.set_page_config(page_title="Job approvals", layout="wide")
 st.title("Job approvals")
 db = connect()
+
+enabled = auto_apply_enabled()
+choice = st.checkbox("Automatically apply to new matching jobs", value=enabled)
+if choice != enabled:
+    set_auto_apply(choice)
+st.caption("Automatic applications use your saved profile and board sessions. "
+           "Unsupported forms and missing answers require review.")
+
+def start_worker(urls):
+    args = [sys.executable, "apply_agent.py"]
+    for url in urls:
+        args.extend(["--job-url", url])
+    with open("apply.log", "a", encoding="utf-8") as log:
+        subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT,
+                         creationflags=0x08000000 if os.name == "nt" else 0)
+
+
+with st.expander("Job board sign-in"):
+    st.write("Sign in once in the opened browser, then close it before applying.")
+    for board, label in (("linkedin", "LinkedIn"), ("naukri", "Naukri")):
+        if st.button(f"Set up {label} sign-in", key=f"login_{board}"):
+            subprocess.Popen([sys.executable, "browser_login.py", board],
+                             creationflags=0x08000000 if os.name == "nt" else 0)
+            st.info("Complete sign-in in the browser and close its window.")
 
 waiting = pd.read_sql("""
     SELECT url, title, company, source,
@@ -32,10 +56,8 @@ with tab1:
         if c1.button(f"Approve {len(picked)} and apply", type="primary", disabled=not picked):
             for u in picked:
                 set_status(u, "approved")
-            subprocess.Popen([sys.executable, "apply_agent.py"],
-                             stdout=open("apply.log", "a"), stderr=subprocess.STDOUT,
-                             creationflags=0x08000000 if os.name == "nt" else 0)
-            st.success("Started. Approved Greenhouse and Lever applications may be submitted automatically. Other sites and any form with missing required details or a CAPTCHA will stop for your review.")
+            start_worker(picked)
+            st.success("Application worker started. Check Applied / needs you for results.")
         if c2.button("Dismiss selected", disabled=not picked):
             for u in picked:
                 set_status(u, "dismissed")
@@ -44,12 +66,22 @@ with tab1:
 
 with tab2:
     done = pd.read_sql("""SELECT title, company, status, apply_result, resume_path, url FROM jobs
-        WHERE status IN ('applied','approved','needs_manual','manual_link','failed')
+        WHERE status IN ('applied','approved','processing','submitting','needs_manual','manual_link','failed')
         ORDER BY found_at DESC""", db)
     st.dataframe(done, hide_index=True)
     todo = done[done["status"].isin(["approved", "needs_manual", "manual_link"])]
-    if (done["status"] == "approved").any():
-        st.info("Approved jobs are still queued or awaiting follow-up. Select only jobs you have already submitted.")
+    retryable = (done["status"] == "approved") | (
+        (done["status"] == "needs_manual") &
+        done["apply_result"].fillna("").str.contains("sign-in required|Unanswered required fields", case=False))
+    if retryable.any():
+        pending = done[retryable]
+        retry = st.multiselect("Select approved jobs to run", pending["url"].tolist(),
+                               format_func=lambda u: pending[pending["url"] == u]["title"].iloc[0])
+        if st.button("Run selected approved jobs", disabled=not retry):
+            for url in retry:
+                set_status(url, "approved")
+            start_worker(retry)
+            st.success("Application worker started.")
     mark = st.multiselect("Mark as applied (jobs you already submitted)",
                           todo["url"].tolist(),
                           format_func=lambda u: (
